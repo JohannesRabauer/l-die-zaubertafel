@@ -2,89 +2,208 @@
 <html lang="de">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#5b3a1e">
     <title>Die Zaubertafel</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2383522a'/%3E%3Crect x='4' y='4' width='24' height='24' rx='2' fill='%2324523c'/%3E%3Cpath d='M16 7l2.700 6 6.300.700-4.700 4.300 1.300 6.300L16 21.200 10.400 24.300l1.300-6.300L7 13.700l6.300-.700z' fill='%23ffe07a'/%3E%3C/svg%3E">
+    <link rel="preload" href="kreide.woff" as="font" type="font/woff" crossorigin>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <div id="start-screen">
-        <h1 class="chalk-title">Die Zaubertafel 🖍️</h1>
-        <!-- Altersangabe nach § 5c JMStV -->
-        <p class="legal"><b>Ohne Altersbeschränkung</b> (Einstufung durch Anbieter)<br><a href="https://rabauer.dev/impressum/" target="_blank" rel="noopener">Impressum</a> <a href="https://rabauer.dev/datenschutz/" target="_blank" rel="noopener">Datenschutz</a></p>
-        <section class="selection-group">
-            <h2>Klassenstufe wählen:</h2>
-            <div class="grade-buttons">
-                <button class="grade-btn" data-grade="1">Klasse 1</button>
-                <button class="grade-btn" data-grade="2">Klasse 2</button>
-                <button class="grade-btn" data-grade="3">Klasse 3</button>
-                <button class="grade-btn" data-grade="4">Klasse 4</button>
-                <button class="grade-btn" data-grade="5">Klasse 5-6</button>
-                <button class="grade-btn" data-grade="0">Freier Modus</button>
+    <!-- Drawn parts that are used more than once -->
+    <svg class="defs" width="0" height="0" aria-hidden="true">
+        <defs>
+            <filter id="rough" x="-5%" y="-5%" width="110%" height="110%">
+                <feTurbulence type="fractalNoise" baseFrequency=".09" numOctaves="2" seed="4" result="n"/>
+                <feDisplacementMap in="SourceGraphic" in2="n" scale="3"/>
+            </filter>
+            <symbol id="i-back" viewBox="0 0 32 32"><path d="M27 16H6M14 7l-9 9 9 9"/></symbol>
+            <symbol id="i-star" viewBox="0 0 32 32"><path class="solid" d="M16 4l3.700 8 8.700 1-6.500 6 1.800 8.700L16 23.300 8.300 27.700l1.800-8.700-6.500-6 8.700-1z"/></symbol>
+            <symbol id="i-sound" viewBox="0 0 32 32"><path d="M5 12v8h5l7 6V6l-7 6z"/><path class="on" d="M21 11c3 3 3 7 0 10M25 7c5 5 5 13 0 18"/><path class="off" d="M22 12l7 8M29 12l-7 8"/></symbol>
+            <symbol id="i-bulb" viewBox="0 0 32 32"><path d="M12 23c0-4-5-5-5-11a9 9 0 0 1 18 0c0 6-5 7-5 11zM12.500 27h7"/></symbol>
+            <symbol id="i-pad" viewBox="0 0 32 32"><path d="M5 5h22v22H5z"/><path class="solid" d="M10 10h2v2h-2zM15 10h2v2h-2zM20 10h2v2h-2zM10 15h2v2h-2zM15 15h2v2h-2zM20 15h2v2h-2zM10 20h2v2h-2zM15 20h7v2h-7z"/></symbol>
+            <symbol id="i-chalk" viewBox="0 0 32 32"><path d="M20 4l8 8-16 16-9 1 1-9z"/><path d="M17 7l8 8"/></symbol>
+            <symbol id="i-cloth" viewBox="0 0 32 32"><path d="M4 10c5-6 9 2 13-2s7-2 11 0c-2 5 1 10-1 16-5-2-8 3-13 1s-7 1-10-1c2-5-1-9 0-14z"/><path d="M10 14c2 2 1 5 2 7M19 12c-1 3 2 5 1 8"/></symbol>
+            <symbol id="i-wand" viewBox="0 0 32 32"><path d="M5 27L18 14"/><path class="solid" d="M22 3l2 5.500 5.500 2-5.500 2-2 5.500-2-5.500-5.500-2 5.500-2z"/></symbol>
+            <symbol id="i-book" viewBox="0 0 32 32"><path d="M16 9C12 5 7 5 3 6v19c5-1 9 0 13 3 4-3 8-4 13-3V6c-4-1-9-1-13 3zM16 9v19"/></symbol>
+            <symbol id="i-cup" viewBox="0 0 32 32"><path d="M9 4h14v9c0 5-3 8-7 8s-7-3-7-8zM9 7H4c0 6 2 8 6 8M23 7h5c0 6-2 8-6 8M16 21v5M10 28h12"/></symbol>
+            <symbol id="i-clock" viewBox="0 0 32 32"><path d="M16 7a11 11 0 1 0 .1 0zM16 12v6l4 3M12 3h8"/></symbol>
+
+            <symbol id="kreidi" viewBox="0 0 120 170">
+                <g class="k-legs"><path d="M50 142v18h-9M70 142v18h9"/></g>
+                <g class="k-body">
+                    <g class="k-arm-l"><path d="M35 100C22 104 16 114 14 124"/></g>
+                    <g class="k-arm-r"><path d="M85 100C98 96 104 86 106 76"/><path class="k-wand" d="M100 92L112 56"/><path class="k-star" d="M113 40l3.500 8.500 9 .7-7 6 2.200 9-7.700-4.900-7.700 4.900 2.200-9-7-6 9-.7z"/></g>
+                    <path class="k-chalk" d="M35 58c0-9 50-9 50 0v80c0 8-50 8-50 0z"/>
+                    <path class="k-shade" d="M74 53c7 1 11 3 11 5v80c0 3-5 5-11 5.500z"/>
+                    <path class="k-paper" d="M35 104c8 6 42 6 50 0v34c0 8-50 8-50 0z"/>
+                    <path class="k-paper-star" d="M60 114l2.700 6 6.500.700-4.900 4.400 1.400 6.400-5.700-3.300-5.700 3.300 1.400-6.400-4.900-4.400 6.500-.700z"/>
+                    <g class="k-face">
+                        <g class="k-eyes"><ellipse cx="50" cy="76" rx="6" ry="7.500"/><ellipse cx="70" cy="76" rx="6" ry="7.500"/><g class="k-pupils"><circle cx="50" cy="77" r="3.200"/><circle cx="70" cy="77" r="3.200"/></g></g>
+                        <path class="k-smile" d="M52 90c4 6 12 6 16 0"/>
+                        <path class="k-laugh" d="M50 88c3 12 17 12 20 0z"/>
+                        <path class="k-think" d="M54 92c4-1 8-1 12-1"/>
+                        <circle class="k-cheek" cx="42" cy="88" r="3.500"/><circle class="k-cheek" cx="78" cy="88" r="3.500"/>
+                    </g>
+                    <g class="k-hat"><path class="k-cone" d="M34 56C44 40 46 22 62 4c4 16 10 36 24 52-12 8-40 8-52 0z"/><path class="k-brim" d="M24 56c4 12 68 12 72 0-6-6-12-6-16-5-10 5-30 5-40 0-4-1-12 0-16 5z"/><path class="k-hatstar" d="M61 26l1.800 4 4.300.500-3.200 3 .900 4.300-3.800-2.200-3.800 2.200.900-4.300-3.200-3 4.300-.500zM52 42l1.200 2.600 2.800.3-2 2 .5 2.800-2.500-1.400-2.500 1.400.5-2.800-2-2 2.800-.3z"/></g>
+                </g>
+            </symbol>
+            <symbol id="sponge" viewBox="0 0 100 74">
+                <path class="s-body" d="M10 14C22 4 80 4 92 14c6 14 4 36 0 48-14 9-70 9-82 0-6-14-5-36 0-48z"/>
+                <path class="s-base" d="M8 50c14 8 72 8 86 0l-2 12c-14 9-70 9-82 0z"/>
+                <g class="s-holes"><ellipse cx="22" cy="18" rx="5" ry="3.500"/><ellipse cx="80" cy="20" rx="4" ry="3"/><ellipse cx="50" cy="14" rx="6" ry="2.800"/><ellipse cx="17" cy="38" rx="3" ry="4"/><ellipse cx="85" cy="38" rx="3.500" ry="4.500"/><ellipse cx="66" cy="13" rx="2.500" ry="1.700"/></g>
+                <path class="s-face" d="M34 30c2-4 7-4 9 0M58 30c2-4 7-4 9 0M43 39c4 5 11 5 15 0"/>
+            </symbol>
+        </defs>
+    </svg>
+
+    <div id="frame">
+        <main id="board">
+            <!-- Start -->
+            <section id="start-screen" class="screen">
+                <div class="start-scene" id="start-scene" aria-hidden="true"></div>
+                <div class="start-content">
+                    <header class="title">
+                        <svg class="kreidi" id="kreidi-start" aria-hidden="true"><use href="#kreidi"/></svg>
+                        <div>
+                            <h1 class="grain">Die Zaubertafel</h1>
+                            <svg class="swoosh" viewBox="0 0 300 14" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M4 8C60 2 120 12 180 6S270 4 296 8"/></svg>
+                            <!-- Altersangabe nach § 5c JMStV -->
+                            <p class="legal"><b>Ohne Altersbeschränkung</b> (Einstufung durch Anbieter)<br><a href="https://rabauer.dev/impressum/" target="_blank" rel="noopener">Impressum</a> <a href="https://rabauer.dev/datenschutz/" target="_blank" rel="noopener">Datenschutz</a></p>
+                        </div>
+                    </header>
+                    <div class="choices">
+                        <section class="selection-group" id="grade-group">
+                            <h2 id="grade-title">Deine Klasse</h2>
+                            <div class="grade-buttons" role="group" aria-labelledby="grade-title">
+                                <button class="grade-btn" data-grade="1" aria-pressed="false"><b>1</b><small>bis 20</small></button>
+                                <button class="grade-btn" data-grade="2" aria-pressed="false"><b>2</b><small>bis 100</small></button>
+                                <button class="grade-btn" data-grade="3" aria-pressed="false"><b>3</b><small>Einmaleins</small></button>
+                                <button class="grade-btn" data-grade="4" aria-pressed="false"><b>4</b><small>schriftlich</small></button>
+                                <button class="grade-btn" data-grade="5" aria-pressed="false"><b>5–6</b><small>Brüche</small></button>
+                                <button class="grade-btn" data-grade="0" aria-pressed="false"><b>Frei</b><small>selbst wählen</small></button>
+                            </div>
+                        </section>
+                        <section id="free-config" class="config-panel hidden">
+                            <h3>Was möchtest du rechnen?</h3>
+                            <div class="checkbox-group">
+                                <label><input type="checkbox" name="op" value="+" checked><span>+ Plus</span></label>
+                                <label><input type="checkbox" name="op" value="-" checked><span>− Minus</span></label>
+                                <label><input type="checkbox" name="op" value="*"><span>· Mal</span></label>
+                                <label><input type="checkbox" name="op" value="/"><span>: Geteilt</span></label>
+                            </div>
+                            <label class="range-input">Zahlen bis <input type="number" id="max-number" min="10" max="10000" value="100" inputmode="numeric"></label>
+                        </section>
+                        <section class="selection-group" id="mode-group">
+                            <h2 id="mode-title">Dein Spiel</h2>
+                            <div class="mode-buttons" role="group" aria-labelledby="mode-title">
+                                <button class="mode-btn" data-mode="uebung" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-book"/></svg><span><b>Üben</b><small>in Ruhe, mit Tipps</small></span></button>
+                                <button class="mode-btn" data-mode="punkte" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-cup"/></svg><span><b>Punkte</b><small>Serien bringen mehr</small></span></button>
+                                <button class="mode-btn" data-mode="zeit" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span><b>Zeit</b><small>Wie viele schaffst du?</small></span></button>
+                                <button class="mode-btn" data-mode="frei" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-wand"/></svg><span><b>Malen</b><small>frei mit bunter Kreide</small></span></button>
+                            </div>
+                        </section>
+                        <section id="time-config" class="config-panel hidden">
+                            <div class="radio-group" role="radiogroup" aria-label="Zeit wählen">
+                                <label><input type="radio" name="time" value="30"><span>30 Sekunden</span></label>
+                                <label><input type="radio" name="time" value="60" checked><span>60 Sekunden</span></label>
+                                <label><input type="radio" name="time" value="120"><span>120 Sekunden</span></label>
+                            </div>
+                        </section>
+                        <p id="record-line" class="record-line"></p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Game -->
+            <section id="game-screen" class="screen hidden" aria-label="Spiel">
+                <header class="game-header">
+                    <button id="back-btn" class="icon-btn" aria-label="Zurück zum Start"><svg class="icon"><use href="#i-back"/></svg></button>
+                    <span id="grade-label"></span>
+                    <span id="timer-display" class="hidden" role="timer"></span>
+                    <span id="score-display"></span>
+                    <span id="star-display" aria-label="Sterne"><svg class="icon"><use href="#i-star"/></svg><b></b><i class="star-bar" aria-hidden="true"><i></i></i></span>
+                    <button class="icon-btn sound-btn" aria-label="Ton"><svg class="icon"><use href="#i-sound"/></svg></button>
+                </header>
+                <div class="side">
+                    <div id="task-display" class="grain" aria-live="polite"></div>
+                    <div class="talk">
+                        <svg class="kreidi" id="kreidi-game" aria-hidden="true"><use href="#kreidi"/></svg>
+                        <div class="bubble">
+                            <div id="bubble-text" role="status"></div>
+                        </div>
+                    </div>
+                    <div id="help-picture"></div>
+                    <div class="actions">
+                        <button id="solution-btn" class="chalk-btn small hidden">Lösung zeigen</button>
+                        <button id="submit-btn" class="chalk-btn main hidden">Prüfen</button>
+                        <button id="next-btn" class="chalk-btn main hidden">Weiter</button>
+                    </div>
+                </div>
+                <div class="surface" id="surface">
+                    <canvas id="tafel-hazy" aria-hidden="true"></canvas>
+                    <p id="write-here" aria-hidden="true">Schreib hier</p>
+                    <canvas id="tafel-canvas" role="img" aria-label="Tafel zum Schreiben. Mit der Tastatur kannst du die Zahl auch tippen."></canvas>
+                    <canvas id="tafel-fx" aria-hidden="true"></canvas>
+                    <svg id="wipe-sponge" class="sponge" aria-hidden="true"><use href="#sponge"/></svg>
+                    <div id="number-pad" class="hidden" role="group" aria-label="Zahlen tippen"></div>
+                </div>
+            </section>
+
+            <!-- Collected drawings -->
+            <section id="pictures-screen" class="screen hidden" aria-labelledby="pictures-title">
+                <header class="game-header">
+                    <button id="pictures-back" class="icon-btn" aria-label="Zurück zum Start"><svg class="icon"><use href="#i-back"/></svg></button>
+                    <h2 id="pictures-title">Mein Tafelbild</h2>
+                </header>
+                <div id="pictures-scene"></div>
+                <p id="pictures-text"></p>
+            </section>
+
+            <!-- Result, new drawing, pause -->
+            <div id="card" class="hidden" role="dialog" aria-modal="true" aria-labelledby="card-title">
+                <div class="card-box">
+                    <div id="card-art"></div>
+                    <h2 id="card-title" class="grain"></h2>
+                    <div id="card-text"></div>
+                    <div class="card-actions">
+                        <button id="card-second" class="chalk-btn"></button>
+                        <button id="card-main" class="chalk-btn main"></button>
+                    </div>
+                </div>
             </div>
-        </section>
-        <section class="selection-group">
-            <h2>Spielmodus wählen:</h2>
-            <div class="mode-buttons">
-                <button class="mode-btn" data-mode="uebung">Übungsmodus</button>
-                <button class="mode-btn" data-mode="punkte">Punktemodus</button>
-                <button class="mode-btn" data-mode="zeit">Zeitmodus</button>
-                <button class="mode-btn" data-mode="frei">Freies Schreiben</button>
+        </main>
+
+        <!-- The ledge below the board -->
+        <footer id="ledge">
+            <div id="ledge-start">
+                <button class="icon-btn sound-btn" aria-label="Ton"><svg class="icon"><use href="#i-sound"/></svg></button>
+                <button id="start-btn">Los geht’s!</button>
+                <button id="pictures-btn" class="wood-btn" aria-label="Mein Tafelbild ansehen"><svg class="icon"><use href="#i-star"/></svg><b></b></button>
             </div>
-        </section>
-        <section id="free-config" class="config-panel hidden">
-            <h3>Freier Modus – Einstellungen:</h3>
-            <div class="checkbox-group">
-                <label><input type="checkbox" name="op" value="+" checked> + Addition</label>
-                <label><input type="checkbox" name="op" value="-" checked> − Subtraktion</label>
-                <label><input type="checkbox" name="op" value="*"> × Multiplikation</label>
-                <label><input type="checkbox" name="op" value="/"> ÷ Division</label>
+            <div id="ledge-game" class="hidden" role="toolbar" aria-label="Werkzeuge">
+                <button class="tool-btn stick active" id="tool-chalk" data-color="#fbf8ee" style="--c:#fbf8ee" aria-label="Weiße Kreide" aria-pressed="true"><i></i></button>
+                <button class="tool-btn stick color" data-color="#ffe07a" style="--c:#ffe07a" aria-label="Gelbe Kreide" aria-pressed="false"><i></i></button>
+                <button class="tool-btn stick color" data-color="#ffa6c6" style="--c:#ffa6c6" aria-label="Rosa Kreide" aria-pressed="false"><i></i></button>
+                <button class="tool-btn stick color" data-color="#93d1ff" style="--c:#93d1ff" aria-label="Blaue Kreide" aria-pressed="false"><i></i></button>
+                <button class="tool-btn stick color" data-color="#a9e89a" style="--c:#a9e89a" aria-label="Grüne Kreide" aria-pressed="false"><i></i></button>
+                <button class="tool-btn" id="tool-eraser" aria-label="Schwamm" aria-pressed="false"><svg class="sponge" aria-hidden="true"><use href="#sponge"/></svg><small>Schwamm</small></button>
+                <button class="tool-btn" id="tool-clear" aria-label="Alles weg"><svg class="icon"><use href="#i-cloth"/></svg><small>Alles weg</small></button>
+                <button class="tool-btn" id="tool-magic" aria-label="Zaubern"><svg class="icon"><use href="#i-wand"/></svg><small>Zaubern</small></button>
+                <button class="tool-btn" id="tool-pad" aria-pressed="false"><svg class="icon"><use href="#i-pad"/></svg><small>Tippen</small></button>
+                <button class="tool-btn" id="tool-tip"><svg class="icon"><use href="#i-bulb"/></svg><small>Tipp</small></button>
             </div>
-            <div class="range-input">
-                <label>Zahlenraum bis: <input type="number" id="max-number" min="10" max="10000" value="100"></label>
-            </div>
-        </section>
-        <section id="time-config" class="config-panel hidden">
-            <h3>Zeit wählen:</h3>
-            <div class="radio-group">
-                <label><input type="radio" name="time" value="30"> 30 Sekunden</label>
-                <label><input type="radio" name="time" value="60" checked> 60 Sekunden</label>
-                <label><input type="radio" name="time" value="120"> 120 Sekunden</label>
-            </div>
-        </section>
-        <button id="start-btn">Los geht's! 🚀</button>
+        </footer>
     </div>
 
-    <div id="game-screen" class="hidden">
-        <header class="game-header">
-            <button id="back-btn">← Zurück</button>
-            <span id="score-display">0</span>
-            <span id="timer-display" class="hidden">1:00</span>
-            <span id="grade-label"></span>
-        </header>
-        <div id="task-display"></div>
-        <canvas id="tafel-canvas"></canvas>
-        <div class="toolbar">
-            <button class="tool-btn active" id="tool-chalk">✏️ Kreide</button>
-            <button class="tool-btn" id="tool-eraser">🧽 Radierer</button>
-            <button class="tool-btn" id="tool-clear">🗑️ Löschen</button>
-            <div id="color-buttons" class="hidden">
-                <button class="color-btn" data-color="#ffffff" style="background:#ffffff"></button>
-                <button class="color-btn" data-color="#ffff00" style="background:#ffff00"></button>
-                <button class="color-btn" data-color="#ff69b4" style="background:#ff69b4"></button>
-                <button class="color-btn" data-color="#87ceeb" style="background:#87ceeb"></button>
-            </div>
-        </div>
-        <div id="answer-section">
-            <input type="text" id="answer-input" placeholder="Antwort..." inputmode="decimal" autocomplete="off">
-            <button id="recognize-btn">🔍 Erkennen</button>
-            <button id="submit-btn">Prüfen ✓</button>
-        </div>
-    </div>
-
+    <script src="recognize-weights.js"></script>
+    <script src="recognize.js"></script>
+    <script src="sound.js"></script>
     <script src="canvas.js"></script>
     <script src="math.js"></script>
+    <script src="help.js"></script>
+    <script src="pictures.js"></script>
     <script src="rewards.js"></script>
-    <script src="recognize.js"></script>
     <script src="app.js"></script>
 </body>
 </html>

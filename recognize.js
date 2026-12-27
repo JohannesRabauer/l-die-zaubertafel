@@ -1,280 +1,238 @@
+/*
+ * Handwriting recognition for numbers, working on the pen strokes (not on pixels).
+ *
+ * 1. Strokes that belong to one digit are grouped (a 4 or a 5 often needs two strokes).
+ * 2. Every group becomes a small map of stroke directions, which does not depend on
+ *    size, position, stroke order or line thickness.
+ * 3. A small neural network (weights in recognize-weights.js, trained offline with
+ *    tools/train-digits.js) rates the digits 0-9 and "this is no digit".
+ *
+ * A stroke is { pts: [[x, y], ...] }.
+ */
 (function () {
-  const BG_R = 45, BG_G = 90, BG_B = 39;
-  let templates = null;
+  const GRID = 8, DIRS = 4;
+  const INPUTS = GRID * GRID * (DIRS + 1);
+  const JUNK = 10;
+  const SURE = 0.9, SURE_GAP = 0.25; // below this the game asks instead of judging
+  let net = null;
 
-  function isBg(r, g, b) {
-    return Math.abs(r - BG_R) < 45 && Math.abs(g - BG_G) < 45 && Math.abs(b - BG_B) < 45;
+  function boundsOf(strokes) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const s of strokes) for (const [x, y] of s.pts) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 };
   }
 
-  function getBounds(data, w, h) {
-    let minX = w, minY = h, maxX = 0, maxY = 0, found = false;
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const i = (y * w + x) * 4;
-        if (!isBg(data[i], data[i + 1], data[i + 2])) {
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
-          found = true;
-        }
+  // Evenly spaced points, lightly smoothed, so that slow and fast writing look the same
+  function resample(pts, step) {
+    const out = [pts[0].slice(0, 2)];
+    let [px, py] = pts[0], rest = step;
+    for (let i = 1; i < pts.length; i++) {
+      const [x, y] = pts[i];
+      let d = Math.hypot(x - px, y - py);
+      while (d >= rest && d > 0) {
+        px += (x - px) * rest / d;
+        py += (y - py) * rest / d;
+        out.push([px, py]);
+        d = Math.hypot(x - px, y - py);
+        rest = step;
       }
+      rest -= d;
+      px = x; py = y;
     }
-    if (!found) return null;
-    return { minX, minY, maxX, maxY, w: maxX - minX + 1, h: maxY - minY + 1 };
+    const last = pts[pts.length - 1];
+    const tail = out[out.length - 1];
+    if (Math.hypot(last[0] - tail[0], last[1] - tail[1]) > step * 0.3) out.push([last[0], last[1]]);
+    return out.map((p, i) => {
+      if (i === 0 || i === out.length - 1) return p;
+      return [(out[i - 1][0] + 2 * p[0] + out[i + 1][0]) / 4, (out[i - 1][1] + 2 * p[1] + out[i + 1][1]) / 4];
+    });
   }
 
-  function toBinary28(data, fullW, bounds) {
-    const grid = new Uint8Array(28 * 28);
-    const S = 22;
-    const scale = Math.min(S / bounds.w, S / bounds.h);
-    const dw = Math.round(bounds.w * scale);
-    const dh = Math.round(bounds.h * scale);
-    const ox = Math.floor((28 - dw) / 2);
-    const oy = Math.floor((28 - dh) / 2);
-    for (let y = 0; y < dh; y++) {
-      for (let x = 0; x < dw; x++) {
-        const sx = Math.floor(bounds.minX + x / scale);
-        const sy = Math.floor(bounds.minY + y / scale);
-        const i = (sy * fullW + sx) * 4;
-        if (!isBg(data[i], data[i + 1], data[i + 2])) {
-          grid[(oy + y) * 28 + (ox + x)] = 1;
-        }
+  function features(strokes) {
+    const b = boundsOf(strokes);
+    const size = Math.max(b.w, b.h, 1);
+    const f = new Float32Array(INPUTS);
+    const add = (channel, x, y, value) => {
+      const gx = Math.min(GRID - 1.001, Math.max(0, x * GRID - 0.5));
+      const gy = Math.min(GRID - 1.001, Math.max(0, y * GRID - 0.5));
+      const ix = Math.floor(gx), iy = Math.floor(gy), fx = gx - ix, fy = gy - iy;
+      const base = channel * GRID * GRID;
+      f[base + iy * GRID + ix] += value * (1 - fx) * (1 - fy);
+      f[base + iy * GRID + ix + 1] += value * fx * (1 - fy);
+      f[base + (iy + 1) * GRID + ix] += value * (1 - fx) * fy;
+      f[base + (iy + 1) * GRID + ix + 1] += value * fx * fy;
+    };
+    const nx = x => 0.5 + (x - b.cx) / size, ny = y => 0.5 + (y - b.cy) / size;
+    for (const s of strokes) {
+      const pts = resample(s.pts, size / 32);
+      for (let i = 1; i < pts.length; i++) {
+        const dx = pts[i][0] - pts[i - 1][0], dy = pts[i][1] - pts[i - 1][1];
+        const len = Math.hypot(dx, dy) / size;
+        if (!len) continue;
+        let a = Math.atan2(dy, dx) / Math.PI * DIRS;
+        a = ((a % DIRS) + DIRS) % DIRS;
+        const k = Math.floor(a), t = a - k;
+        const mx = nx((pts[i][0] + pts[i - 1][0]) / 2), my = ny((pts[i][1] + pts[i - 1][1]) / 2);
+        add(k % DIRS, mx, my, len * (1 - t) * 6);
+        add((k + 1) % DIRS, mx, my, len * t * 6);
       }
+      add(DIRS, nx(pts[0][0]), ny(pts[0][1]), 0.6);
+      add(DIRS, nx(pts[pts.length - 1][0]), ny(pts[pts.length - 1][1]), 0.6);
     }
-    return dilate(grid);
+    for (let i = 0; i < f.length; i++) f[i] = Math.sqrt(f[i]);
+    return f;
   }
 
-  function dilate(grid) {
-    // Slight dilation to thicken thin strokes
-    const out = new Uint8Array(784);
-    for (let y = 0; y < 28; y++) {
-      for (let x = 0; x < 28; x++) {
-        if (grid[y * 28 + x]) {
-          out[y * 28 + x] = 1;
-          if (x > 0) out[y * 28 + x - 1] = 1;
-          if (x < 27) out[y * 28 + x + 1] = 1;
-          if (y > 0) out[(y - 1) * 28 + x] = 1;
-          if (y < 27) out[(y + 1) * 28 + x] = 1;
-        }
-      }
-    }
-    return out;
+  function loadNet() {
+    const w = window.RecognizeWeights;
+    const bytes = Uint8Array.from(atob(w.data), c => c.charCodeAt(0));
+    const ints = new Int8Array(bytes.buffer);
+    let pos = 0;
+    net = w.layers.map(([n, m, scale]) => {
+      const weights = new Float32Array(n * m + m);
+      for (let i = 0; i < weights.length; i++) weights[i] = ints[pos++] * scale;
+      return { n, m, weights };
+    });
   }
 
-  function features(grid) {
-    const f = [];
-    // 4x4 zone densities (16 features)
-    for (let gy = 0; gy < 4; gy++) {
-      for (let gx = 0; gx < 4; gx++) {
-        let c = 0;
-        for (let dy = 0; dy < 7; dy++) {
-          for (let dx = 0; dx < 7; dx++) {
-            const y = gy * 7 + dy, x = gx * 7 + dx;
-            if (y < 28 && x < 28 && grid[y * 28 + x]) c++;
-          }
-        }
-        f.push(c / 49);
+  // Probabilities for 0-9 and "no digit"
+  function classify(strokes) {
+    if (!net) loadNet();
+    let v = features(strokes);
+    net.forEach((layer, l) => {
+      const out = new Float32Array(layer.m);
+      for (let j = 0; j < layer.m; j++) {
+        let sum = layer.weights[layer.n * layer.m + j];
+        for (let i = 0; i < layer.n; i++) if (v[i]) sum += v[i] * layer.weights[j * layer.n + i];
+        out[j] = l < net.length - 1 ? Math.max(0, sum) : sum;
       }
-    }
-    // Horizontal crossing count per quarter (4)
-    for (let q = 0; q < 4; q++) {
-      let cr = 0;
-      for (let row = q * 7; row < (q + 1) * 7 && row < 28; row++) {
-        let prev = 0;
-        for (let x = 0; x < 28; x++) {
-          if (grid[row * 28 + x] && !prev) cr++;
-          prev = grid[row * 28 + x];
-        }
-      }
-      f.push(cr / 14);
-    }
-    // Vertical crossing per quarter (4)
-    for (let q = 0; q < 4; q++) {
-      let cr = 0;
-      for (let col = q * 7; col < (q + 1) * 7 && col < 28; col++) {
-        let prev = 0;
-        for (let y = 0; y < 28; y++) {
-          if (grid[y * 28 + col] && !prev) cr++;
-          prev = grid[y * 28 + col];
-        }
-      }
-      f.push(cr / 14);
-    }
-    // Center of mass (2)
-    let cx = 0, cy = 0, tot = 0;
-    for (let y = 0; y < 28; y++) for (let x = 0; x < 28; x++) {
-      if (grid[y * 28 + x]) { cx += x; cy += y; tot++; }
-    }
-    f.push(tot > 0 ? cx / tot / 28 : 0.5);
-    f.push(tot > 0 ? cy / tot / 28 : 0.5);
-    // Fill ratio
-    f.push(tot / 784);
-    return f; // 16+4+4+2+1 = 27 features
+      v = out;
+    });
+    const top = Math.max(...v);
+    const e = Array.from(v, x => Math.exp(x - top));
+    const total = e.reduce((a, x) => a + x, 0);
+    return e.map(x => x / total);
   }
 
-  // Generate templates by rendering digits with different fonts/styles
-  function generateTemplates() {
-    const c = document.createElement('canvas');
-    c.width = 60; c.height = 80;
-    const ctx = c.getContext('2d');
-    const tpls = {};
-    const fonts = ['sans-serif', 'serif', 'monospace'];
-    const styles = ['normal', 'italic'];
-    const sizes = [52, 58, 48];
+  function pathLength(stroke) {
+    let sum = 0;
+    for (let i = 1; i < stroke.pts.length; i++) sum += Math.hypot(stroke.pts[i][0] - stroke.pts[i - 1][0], stroke.pts[i][1] - stroke.pts[i - 1][1]);
+    return sum;
+  }
 
-    for (let d = 0; d <= 9; d++) {
-      tpls[d] = [];
-      for (const font of fonts) {
-        for (const style of styles) {
-          for (const size of sizes) {
-            ctx.fillStyle = `rgb(${BG_R},${BG_G},${BG_B})`;
-            ctx.fillRect(0, 0, 60, 80);
-            ctx.fillStyle = '#ffffff';
-            ctx.font = `${style} ${size}px ${font}`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(String(d), 30, 42);
+  function distance(stroke, others) {
+    let min = Infinity;
+    for (const o of others) if (o !== stroke) for (const [x, y] of o.pts) for (const [u, v] of stroke.pts) min = Math.min(min, Math.hypot(x - u, y - v));
+    return min;
+  }
 
-            const imgData = ctx.getImageData(0, 0, 60, 80).data;
-            const bounds = getBoundsGeneric(imgData, 60, 80);
-            if (!bounds) continue;
-            const grid = toBinary28Generic(imgData, 60, bounds);
-            tpls[d].push(features(dilate(grid)));
+  // Strokes that lie above each other always belong to the same digit
+  function buildParts(strokes) {
+    const parts = strokes.map(s => ({ strokes: [s], b: boundsOf([s]) }));
+    let merged = true;
+    while (merged) {
+      merged = false;
+      outer: for (let i = 0; i < parts.length; i++) {
+        for (let j = i + 1; j < parts.length; j++) {
+          const p = parts[i].b, q = parts[j].b;
+          const overlap = Math.min(p.maxX, q.maxX) - Math.max(p.minX, q.minX);
+          const smaller = Math.max(Math.min(p.w, q.w), 1);
+          if (overlap > 0.65 * smaller) {
+            parts[i].strokes = parts[i].strokes.concat(parts[j].strokes);
+            parts[i].b = boundsOf(parts[i].strokes);
+            parts.splice(j, 1);
+            merged = true;
+            break outer;
           }
         }
       }
     }
-    return tpls;
+    return parts.sort((a, b) => a.b.cx - b.b.cx);
   }
 
-  function getBoundsGeneric(data, w, h) {
-    let minX = w, minY = h, maxX = 0, maxY = 0, found = false;
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const i = (y * w + x) * 4;
-        if (data[i] > 128 || data[i + 1] > 128 || data[i + 2] > 128) {
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
-          found = true;
-        }
+  /*
+   * Options: signs = true reads a minus in front and a comma between digits.
+   * Returns { text, sure, items: [{ ch, p, sure, options, strokes }] }.
+   */
+  function recognize(strokes, options = {}) {
+    const empty = { text: '', sure: false, items: [] };
+    let ink = strokes.filter(s => s.pts.length);
+    if (!ink.length) return empty;
+
+    // The height of the line comes from the tallest strokes
+    const tall = Math.max(...ink.map(s => boundsOf([s]).h));
+    const lineH = Math.max(tall, boundsOf(ink).h * 0.5, 1);
+
+    const commas = [], minus = [];
+    let ignored = false; // a mark that could have meant something
+    const all = ink;
+    ink = ink.filter(s => {
+      const b = boundsOf([s]), size = Math.max(b.w, b.h);
+      if (size >= lineH * 0.3 || pathLength(s) >= lineH * 0.5) return true;
+      const others = all.filter(o => o !== s).map(o => boundsOf([o])).filter(o => Math.max(o.w, o.h) >= lineH * 0.3);
+      if (!others.length) return false;
+      const minY = Math.min(...others.map(o => o.minY)), maxY = Math.max(...others.map(o => o.maxY));
+      const level = (b.cy - minY) / Math.max(maxY - minY, 1);
+      const under = others.some(o => b.cx > o.minX - lineH * 0.02 && b.cx < o.maxX + lineH * 0.02);
+      const free = distance(s, all) > lineH * 0.05; // does not touch any digit
+      const first = others.every(o => b.cx < o.minX), last = others.every(o => b.cx > o.maxX);
+      if (options.signs && level > 0.7 && !first && !last && (free || !under)) { commas.push({ b, strokes: [s] }); return false; }
+      if (options.signs && first && free && level > 0.2 && level < 0.85 && b.w > b.h * 1.5 && size > lineH * 0.1) { minus.push({ b, strokes: [s] }); return false; }
+      if (under || !free) return size > lineH * 0.15; // a short piece of a digit
+      if (size > lineH * 0.1) ignored = true;
+      return false;
+    });
+    if (!ink.length) return empty;
+
+    let parts = buildParts(ink);
+    if (options.signs && !minus.length) {
+      const first = parts[0];
+      if (first.strokes.length === 1 && parts.length > 1 && first.b.w > first.b.h * 2.2 && first.b.maxX < parts[1].b.minX + lineH * 0.12) {
+        const rest = boundsOf(parts.slice(1).flatMap(p => p.strokes));
+        const level = (first.b.cy - rest.minY) / Math.max(rest.h, 1);
+        if (level > 0.2 && level < 0.85) minus.push(parts.shift());
       }
     }
-    if (!found) return null;
-    return { minX, minY, maxX, maxY, w: maxX - minX + 1, h: maxY - minY + 1 };
-  }
 
-  function toBinary28Generic(data, fullW, bounds) {
-    const grid = new Uint8Array(784);
-    const S = 22;
-    const scale = Math.min(S / bounds.w, S / bounds.h);
-    const dw = Math.round(bounds.w * scale);
-    const dh = Math.round(bounds.h * scale);
-    const ox = Math.floor((28 - dw) / 2);
-    const oy = Math.floor((28 - dh) / 2);
-    for (let y = 0; y < dh; y++) {
-      for (let x = 0; x < dw; x++) {
-        const sx = Math.floor(bounds.minX + x / scale);
-        const sy = Math.floor(bounds.minY + y / scale);
-        const i = (sy * fullW + sx) * 4;
-        if (data[i] > 128 || data[i + 1] > 128 || data[i + 2] > 128) {
-          grid[(oy + y) * 28 + (ox + x)] = 1;
-        }
+    // Best way to combine neighbouring parts to digits
+    const n = parts.length;
+    const best = [{ score: 0, items: [] }];
+    for (let end = 1; end <= n; end++) {
+      best[end] = { score: -Infinity, items: [] };
+      for (let start = Math.max(0, end - 3); start < end; start++) {
+        const group = parts.slice(start, end);
+        const own = group.flatMap(p => p.strokes);
+        const b = boundsOf(own);
+        let penalty = 0;
+        for (let i = 1; i < group.length; i++) penalty += 3 * Math.max(0, group[i].b.minX - group[i - 1].b.maxX) / lineH;
+        if (group.length > 1 && b.w > b.h * 1.6) penalty += 4;
+        if (b.h < lineH * 0.4) penalty += 3;
+        const probs = classify(own);
+        const top = Math.max(...probs.slice(0, 10));
+        const score = best[start].score + Math.log(top + 1e-9) - penalty;
+        if (score > best[end].score) best[end] = { score, items: best[start].items.concat({ probs, strokes: own, b, small: b.h < lineH * 0.4 }) };
       }
     }
-    return grid;
+
+    const items = best[n].items.map(it => {
+      const ranked = it.probs.slice(0, 10).map((p, d) => ({ ch: String(d), p })).sort((a, b) => b.p - a.p);
+      const sure = ranked[0].p >= SURE && ranked[0].p - ranked[1].p >= SURE_GAP && !it.small;
+      return { ch: ranked[0].ch, p: ranked[0].p, sure, options: ranked.slice(0, 4).map(r => r.ch), strokes: it.strokes, x: it.b.cx };
+    });
+    for (const c of commas) items.push({ ch: ',', p: 1, sure: true, options: [','], strokes: c.strokes, x: c.b.cx });
+    items.sort((a, b) => a.x - b.x);
+    // Only one comma, and never at the beginning or the end
+    const clean = items.filter((it, i) => it.ch !== ',' || (i > 0 && i < items.length - 1 && !items.slice(0, i).some(o => o.ch === ',')));
+    if (clean.length < items.length) ignored = true;
+    if (minus.length) clean.unshift({ ch: '-', p: 1, sure: true, options: ['-'], strokes: minus[0].strokes, x: minus[0].b.cx });
+
+    return { text: clean.map(i => i.ch).join(''), sure: !ignored && clean.length > 0 && clean.every(i => i.sure), items: clean };
   }
 
-  function ensureTemplates() {
-    if (!templates) templates = generateTemplates();
-  }
-
-  function matchDigit(feat) {
-    let best = '0', bestDist = Infinity;
-    for (const [digit, samples] of Object.entries(templates)) {
-      for (const tpl of samples) {
-        let dist = 0;
-        for (let i = 0; i < feat.length; i++) {
-          const d = feat[i] - tpl[i];
-          dist += d * d;
-        }
-        if (dist < bestDist) { bestDist = dist; best = digit; }
-      }
-    }
-    return { digit: best, dist: bestDist };
-  }
-
-  function segmentDigits(data, fullW, fullH) {
-    const bounds = getBounds(data, fullW, fullH);
-    if (!bounds) return [];
-
-    const cols = [];
-    for (let x = bounds.minX; x <= bounds.maxX; x++) {
-      let c = 0;
-      for (let y = bounds.minY; y <= bounds.maxY; y++) {
-        const i = (y * fullW + x) * 4;
-        if (!isBg(data[i], data[i + 1], data[i + 2])) c++;
-      }
-      cols.push(c);
-    }
-
-    const gapThresh = bounds.h * 0.03;
-    const minGap = Math.max(4, bounds.w * 0.04);
-    const segs = [];
-    let inSeg = false, start = 0, gap = 0;
-
-    for (let i = 0; i < cols.length; i++) {
-      if (cols[i] > gapThresh) {
-        if (!inSeg) { inSeg = true; start = i; }
-        gap = 0;
-      } else {
-        gap++;
-        if (inSeg && gap > minGap) {
-          segs.push({ s: start, e: i - gap });
-          inSeg = false;
-        }
-      }
-    }
-    if (inSeg) segs.push({ s: start, e: cols.length - 1 });
-    if (!segs.length) return [bounds];
-
-    return segs.map(seg => {
-      const sx = bounds.minX + seg.s, ex = bounds.minX + seg.e;
-      let minY = fullH, maxY = 0;
-      for (let x = sx; x <= ex; x++) {
-        for (let y = bounds.minY; y <= bounds.maxY; y++) {
-          const i = (y * fullW + x) * 4;
-          if (!isBg(data[i], data[i + 1], data[i + 2])) {
-            if (y < minY) minY = y;
-            if (y > maxY) maxY = y;
-          }
-        }
-      }
-      return { minX: sx, maxX: ex, minY, maxY, w: ex - sx + 1, h: maxY - minY + 1 };
-    }).filter(b => b.w > 3 && b.h > 3);
-  }
-
-  function recognize(canvasBuffer) {
-    const w = canvasBuffer.width, h = canvasBuffer.height;
-    if (!w || !h) return '';
-    ensureTemplates();
-    const data = canvasBuffer.getContext('2d').getImageData(0, 0, w, h).data;
-    const segments = segmentDigits(data, w, h);
-    if (!segments.length) return '';
-
-    let result = '';
-    for (const seg of segments) {
-      if (seg.w > seg.h * 2.5) { result += '-'; continue; }
-      if (seg.w < 8 && seg.h < 8) { result += '.'; continue; }
-      const grid = toBinary28(data, w, seg);
-      const feat = features(grid);
-      const m = matchDigit(feat);
-      result += m.digit;
-    }
-    return result;
-  }
-
-  window.Recognize = { recognize };
+  window.Recognize = { recognize, classify, features, boundsOf, INPUTS, JUNK };
 })();
